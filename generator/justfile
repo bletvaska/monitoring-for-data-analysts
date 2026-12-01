@@ -1,0 +1,27 @@
+# Vývoj generátora (just generator <príkaz>). Na VM generátor beží cez Docker Compose v koreni labu.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+venv := ".venv"
+python := venv / "bin/python"
+local_root := "./output"
+# DATA_DIR je relatívne ku koreňu labu (o priečinok vyššie než tento súbor)
+dataset := join(parent_directory(source_directory()), env("DATA_DIR", "data"), env("DATASET_FILE", "data.txt.gz"))
+
+# Vytvorí virtuálne prostredie a nainštaluje závislosti
+setup:
+    python3 -m venv {{ venv }}
+    {{ python }} -m pip install -q --upgrade pip
+    {{ python }} -m pip install -q -r requirements.txt
+
+# Rýchly test bez RustFS: zapíše N dávok do generator/output
+test batches="3":
+    @just -f {{ quote(parent_directory(source_directory()) / "justfile") }} dataset
+    STORAGE=local LOCAL_ROOT={{ local_root }} BATCH_SECONDS=2 DATASET_PATH={{ quote(dataset) }} \
+        {{ python }} -m sensor_generator --reset --max-batches {{ batches }}
+    @find {{ local_root }}/raw -name '*.csv' | sort | tail -n {{ batches }}
+
+# Zmaže lokálny testovací výstup a cache
+clean:
+    rm -rf {{ local_root }}
+    find . -name __pycache__ -type d -prune -exec rm -rf {} +
