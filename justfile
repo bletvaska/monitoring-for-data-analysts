@@ -64,6 +64,10 @@ participant-info:
                   systém PostgreSQL, server postgres, databáza ${POSTGRES_DB}
     Grafana       http://${host}:3000
                   vlastný priečinok: Priezvisko Meno
+
+    Airflow (Cloud Shell):
+    export AIRFLOW_CONN_RUSTFS='{"conn_type": "aws", "login": "${PARTICIPANT_USER}", "password": "${PARTICIPANT_PASSWORD}", "extra": {"endpoint_url": "http://${host}:9000", "region_name": "us-east-1"}}'
+    airflow variables set sensor_target_bucket u-priezvisko
     EOF
 
 # Vytvorí alebo aktualizuje účty generator, grafana a ucastnik (dá sa spustiť opakovane)
