@@ -39,7 +39,7 @@ info:
     url="${LAB_SCHEME:-http}://"
     echo "Rozcestník:      ${url}${LAB_DOMAIN}/  (aj http://${LAB_HOST}/)"
     echo "RustFS S3:       ${url}s3.${LAB_DOMAIN}   ${RUSTFS_ACCESS_KEY} / ${RUSTFS_SECRET_KEY}"
-    echo "RustFS konzola:  ${url}console.${LAB_DOMAIN}/rustfs/console/"
+    echo "RustFS konzola:  ${url}s3.${LAB_DOMAIN}/rustfs/console/"
     echo "PostgreSQL:      ${LAB_HOST}:5432 / ${POSTGRES_DB}   ${POSTGRES_USER} / ${POSTGRES_PASSWORD}"
     echo "Adminer:         ${url}adminer.${LAB_DOMAIN}   (server postgres, účet PostgreSQL)"
     echo "Grafana:         ${url}grafana.${LAB_DOMAIN}   ${GRAFANA_ADMIN_USER} / ${GRAFANA_ADMIN_PASSWORD}"
@@ -57,7 +57,7 @@ participant-info:
     Meno:  ${PARTICIPANT_USER}
     Heslo: ${PARTICIPANT_PASSWORD}
 
-    RustFS        ${url}console.${LAB_DOMAIN}/rustfs/console/
+    RustFS        ${url}s3.${LAB_DOMAIN}/rustfs/console/
                   dáta zo senzorov: bucket ${BUCKET}, priečinok raw/ (iba na čítanie)
                   vlastný bucket: u-priezvisko (malé písmená bez diakritiky, napr. u-novak)
     Adminer       ${url}adminer.${LAB_DOMAIN}
@@ -203,7 +203,8 @@ verify:
     expect pass "rozcestník na $LAB_DOMAIN" web "$LAB_DOMAIN"
     expect pass "rozcestník na IP $LAB_HOST" web "$LAB_HOST"
     expect pass "Adminer na adminer.$LAB_DOMAIN" web "adminer.$LAB_DOMAIN"
-    expect pass "konzola RustFS na console.$LAB_DOMAIN" web "console.$LAB_DOMAIN" /rustfs/console/
+    expect pass "konzola RustFS na s3.$LAB_DOMAIN/rustfs/console/" web "s3.$LAB_DOMAIN" /rustfs/console/
+    expect pass "skratka console.$LAB_DOMAIN presmeruje" web "console.$LAB_DOMAIN" /
     expect pass "S3 API na s3.$LAB_DOMAIN" s3_through_proxy
     if [ "${LAB_SCHEME:-http}" = https ]; then
         expect pass "platný certifikát pre https://$LAB_DOMAIN" curl -fsS -o /dev/null "https://$LAB_DOMAIN/"

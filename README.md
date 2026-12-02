@@ -3,13 +3,21 @@
 Trvalo bežiace služby pre kurz monitoringu dát. Bežia na externom VM, účastníci sa k nim pripájajú
 z Google Cloud Shell, kde majú vlastný Airflow.
 
-| Služba | Port | Na čo slúži |
+Všetko webové beží za reverzným proxy **Traefik** na portoch 80/443, každá služba má vlastné meno.
+Na hlavnej adrese je rozcestník **Homepage** s odkazmi na všetky služby.
+
+| Služba | Adresa | Na čo slúži |
 | --- | --- | --- |
-| RustFS | 9000 (S3), 9001 (konzola) | surové dávky `raw/`, ovládanie generátora `control/` |
-| PostgreSQL | 5432 | výsledky kontrol, anomálie, agregáty |
-| Adminer | 8080 | webový SQL klient; prihlásenie účtom PostgreSQL, server `postgres` |
-| Grafana | 3000 | dashboardy a alerty; zdroj dát „Monitoring“ je nastavený automaticky |
+| Homepage | `http://LAB_DOMAIN` (aj `http://LAB_HOST`) | rozcestník so stavom služieb |
+| RustFS – S3 API | `http://s3.LAB_DOMAIN` | surové dávky `raw/`, ovládanie generátora `control/` |
+| RustFS – konzola | `http://s3.LAB_DOMAIN/rustfs/console/` (skratka `console.LAB_DOMAIN`) | prehliadanie bucketov; musí byť na tom istom mene ako S3 API, inak nefunguje prihlásenie |
+| Adminer | `http://adminer.LAB_DOMAIN` | webový SQL klient; prihlásenie účtom PostgreSQL, server `postgres` |
+| Grafana | `http://grafana.LAB_DOMAIN` | dashboardy a alerty; zdroj dát „Monitoring“ je nastavený automaticky |
+| PostgreSQL | `LAB_HOST:5432` | výsledky kontrol, anomálie, agregáty (nie je webová, ide priamo) |
 | generátor | – | každú minútu zapíše dávku meraní do `raw/` |
+
+Bez vlastnej domény stačí `LAB_DOMAIN=<IP>.sslip.io` – služba [sslip.io](https://sslip.io) preloží
+každé meno `*.<IP>.sslip.io` na danú IP, takže netreba nastavovať DNS.
 
 Všetko sa ovláda cez [just](https://github.com/casey/just) z tohto priečinka. `just` bez parametrov vypíše všetky príkazy.
 
@@ -38,8 +46,24 @@ just verify             # overí služby, generátor a práva účtov
 zapisuje dávky a či účty majú presne tie práva, ktoré majú mať (vrátane toho, že účastník
 neuvidí `control/`). Pri prvej chybe nekončí, vypíše výsledok každej kontroly.
 
-Na VM treba povoliť porty 9000, 9001, 5432, 8080 a 3000 a v `.env` nastaviť `LAB_HOST` na verejnú adresu VM.
-Heslá sú len v `.env`, ten necommituj.
+Na VM treba povoliť len porty **80, 443 a 5432**. V `.env` nastav `LAB_HOST` na verejnú adresu VM
+a `LAB_DOMAIN` napr. na `3.124.204.52.sslip.io`. Heslá sú len v `.env`, ten necommituj.
+
+### HTTPS
+
+Traefik si pre všetky mená sám vyžiada certifikát Let's Encrypt (overenie cez port 80), HTTPS teda
+funguje hneď, ako ho Let's Encrypt vydá. Odkazy na rozcestníku a v Grafane však ostávajú `http`,
+kým v `.env` nenastavíš `LAB_SCHEME=https`. Postup:
+
+```bash
+just verify                     # pri LAB_SCHEME=https overí aj certifikát
+# v .env: LAB_SCHEME=https
+just up                         # prepíše odkazy rozcestníka a znovu vytvorí Grafanu s novou adresou
+```
+
+HTTP na porte 80 ostáva funkčné aj potom (účastníci za firemným proxy môžu mať problém s jedným
+alebo druhým). Konfigurácia rozcestníka je v `homepage/`; `homepage/config/services.yaml` generuje
+`just homepage` zo šablóny `homepage/services.template.yaml` (spúšťa sa aj pri `just up`).
 
 ## Účty
 

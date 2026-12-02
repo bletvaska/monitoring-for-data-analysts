@@ -11,7 +11,7 @@
         icon: adminer.png
         siteMonitor: http://adminer:8080/
     - RustFS:
-        href: ${scheme}://console.${domain}/rustfs/console/
+        href: ${scheme}://s3.${domain}/rustfs/console/
         description: Úložisko – dáta zo senzorov a váš bucket
         icon: mdi-database
         siteMonitor: http://rustfs:9000/health/ready

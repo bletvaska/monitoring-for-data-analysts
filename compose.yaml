@@ -6,8 +6,8 @@
 #   LAB_DOMAIN / LAB_HOST    rozcestník Homepage
 #   grafana.LAB_DOMAIN       Grafana
 #   adminer.LAB_DOMAIN       Adminer
-#   console.LAB_DOMAIN       konzola RustFS
-#   s3.LAB_DOMAIN            S3 API (pre Airflow a boto3)
+#   s3.LAB_DOMAIN            S3 API (pre Airflow a boto3) a pod /rustfs/console/ konzola RustFS
+#   console.LAB_DOMAIN       len skratka, presmeruje na konzolu
 # Navonok je okrem 80/443 otvorený len PostgreSQL (5432) pre Airflow v Cloud Shell.
 # Každá služba má dva routery: bez TLS na porte 80 a s certifikátom Let's Encrypt na 443.
 
@@ -61,7 +61,9 @@ services:
       - rustfs-data:/data
     labels:
       - traefik.enable=true
-      # S3 API – vlastné meno, nie cesta: podpis požiadavky zahŕňa hostiteľa aj cestu
+      # S3 API aj konzola sú na JEDNOM mene s3.LAB_DOMAIN. Konzola posiela prihlásenie a volania API
+      # na adresu, z ktorej bola otvorená; oddelené mená pre konzolu a API RustFS nepodporuje.
+      # S3 API ide z koreňa (podpis požiadavky zahŕňa hostiteľa aj cestu), konzola z /rustfs/console.
       - traefik.http.routers.s3.rule=Host(`s3.${LAB_DOMAIN:?}`)
       - traefik.http.routers.s3.entrypoints=web
       - traefik.http.routers.s3.service=s3
@@ -70,19 +72,28 @@ services:
       - traefik.http.routers.s3-tls.tls.certresolver=le
       - traefik.http.routers.s3-tls.service=s3
       - traefik.http.services.s3.loadbalancer.server.port=9000
-      # Konzola – koreň adresy presmeruje na /rustfs/console/
-      - traefik.http.middlewares.console-root.redirectregex.regex=^(https?://[^/]+)/?$$
-      - traefik.http.middlewares.console-root.redirectregex.replacement=$${1}/rustfs/console/
-      - traefik.http.routers.console.rule=Host(`console.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.console.rule=Host(`s3.${LAB_DOMAIN:?}`) && PathPrefix(`/rustfs/console`)
+      - traefik.http.routers.console.priority=100
       - traefik.http.routers.console.entrypoints=web
       - traefik.http.routers.console.service=console
-      - traefik.http.routers.console.middlewares=console-root
-      - traefik.http.routers.console-tls.rule=Host(`console.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.console-tls.rule=Host(`s3.${LAB_DOMAIN:?}`) && PathPrefix(`/rustfs/console`)
+      - traefik.http.routers.console-tls.priority=100
       - traefik.http.routers.console-tls.entrypoints=websecure
       - traefik.http.routers.console-tls.tls.certresolver=le
       - traefik.http.routers.console-tls.service=console
-      - traefik.http.routers.console-tls.middlewares=console-root
       - traefik.http.services.console.loadbalancer.server.port=9001
+      # Skratka: console.LAB_DOMAIN presmeruje na s3.LAB_DOMAIN/rustfs/console/
+      - traefik.http.middlewares.to-console.redirectregex.regex=^(https?)://[^/]+.*$$
+      - traefik.http.middlewares.to-console.redirectregex.replacement=$${1}://s3.${LAB_DOMAIN:?}/rustfs/console/
+      - traefik.http.routers.console-short.rule=Host(`console.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.console-short.entrypoints=web
+      - traefik.http.routers.console-short.middlewares=to-console
+      - traefik.http.routers.console-short.service=console
+      - traefik.http.routers.console-short-tls.rule=Host(`console.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.console-short-tls.entrypoints=websecure
+      - traefik.http.routers.console-short-tls.tls.certresolver=le
+      - traefik.http.routers.console-short-tls.middlewares=to-console
+      - traefik.http.routers.console-short-tls.service=console
 
   postgres:
     image: postgres:17
