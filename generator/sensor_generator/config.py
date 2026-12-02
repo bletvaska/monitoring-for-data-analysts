@@ -29,7 +29,8 @@ OUTPUT_COLUMNS = (
 )
 
 # Defaults
-DEFAULT_SPEED = 24.0  # 1 hour of wall time = 1 day of data
+DEFAULT_SPEED = 1.0  # real time; 24 = 1 hour of wall time is 1 day of data
+DEFAULT_HISTORY_DAYS = 14.0  # first days of the dataset, uploaded up front as history
 DEFAULT_BATCH_SECONDS = 60
 DEFAULT_LOOP_GAP_HOURS = 1.0
 DEFAULT_TIME_COLUMN = "timestamp"
@@ -47,6 +48,7 @@ class Settings:
     speed: float
     batch_seconds: int
     loop_gap_hours: float
+    history_days: float
     storage: str
     bucket: str
     local_root: str
@@ -60,6 +62,7 @@ class Settings:
             speed=float(os.environ.get("SPEED", DEFAULT_SPEED)),
             batch_seconds=int(os.environ.get("BATCH_SECONDS", DEFAULT_BATCH_SECONDS)),
             loop_gap_hours=float(os.environ.get("LOOP_GAP_HOURS", DEFAULT_LOOP_GAP_HOURS)),
+            history_days=float(os.environ.get("HISTORY_DAYS", DEFAULT_HISTORY_DAYS)),
             storage=os.environ.get("STORAGE", STORAGE_S3),
             bucket=os.environ.get("BUCKET", DEFAULT_BUCKET),
             local_root=os.environ.get("LOCAL_ROOT", DEFAULT_LOCAL_ROOT),

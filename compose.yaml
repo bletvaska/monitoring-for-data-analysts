@@ -70,7 +70,8 @@ services:
     environment:
       DATASET_PATH: /data/${DATASET_FILE:-data.txt.gz}
       TIME_COLUMN: ${TIME_COLUMN:-timestamp}
-      SPEED: ${SPEED:-24}
+      SPEED: ${SPEED:-1}
+      HISTORY_DAYS: ${HISTORY_DAYS:-14}
       BATCH_SECONDS: ${BATCH_SECONDS:-60}
       LOOP_GAP_HOURS: ${LOOP_GAP_HOURS:-1}
       STORAGE: s3

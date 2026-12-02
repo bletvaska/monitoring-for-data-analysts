@@ -5,17 +5,22 @@ do `raw/` v RustFS. Počas behu sa dajú zapínať poruchy, ktoré má monitorin
 
 ## Ako funguje
 
-- **Rýchlosť:** predvolene `SPEED=24`, teda 1 hodina reálneho času = 1 deň dát.
-  Dá sa zmeniť aj za behu príkazom `speed`, simulovaný čas pritom plynule pokračuje.
+- **História a stream:** prvých `HISTORY_DAYS` dní datasetu (predvolene 14) sa nahrá dopredu do `raw/`
+  ako história, po hodinových dávkach. Časy sú posunuté tak, že história končí v momente spustenia.
+  Zvyšok datasetu (zhruba 23 dní) generátor streamuje v reálnom čase, každú minútu jednu dávku.
+  Históriu nahrá `python -m sensor_generator.history` (z koreňa labu `just history` alebo pri prvom `just up`).
+- **Rýchlosť:** predvolene `SPEED=1`, reálny čas. Dá sa zmeniť aj za behu príkazom `speed`
+  (napr. 24 = 1 hodina je 1 deň dát), čas pritom plynule pokračuje.
 - **Slučka:** keď sa dataset minie, začne znova od začiatku a časy pokračujú ďalej
   (medzi koncom a začiatkom je medzera `LOOP_GAP_HOURS`). Generátor môže bežať neobmedzene.
 - **Dva časy v každom riadku:**
-  - `event_time` – simulovaný čas merania (začína v momente spustenia a beží `SPEED`-krát rýchlejšie),
-    používa sa na analýzu, grafy a baseline,
-  - `ingested_at` – skutočný čas zápisu, používa sa na kontrolu čerstvosti.
+  - `event_time` – čas merania (vždy v minulosti), používa sa na analýzu, grafy a baseline,
+  - `ingested_at` – čas, keď dávka prišla do úložiska; podľa neho sú priečinky `ingest_date` a `ingest_hour`
+    a používa sa na kontrolu, či a kedy dáta prišli. V streame je o 0 až 60 sekúnd neskôr ako `event_time`,
+    v histórii najviac o hodinu.
 - **Pokračovanie po reštarte:** stav prehrávania je v `control/generator_state.json`.
   Po reštarte generátor pokračuje v rovnakej časovej osi; dáta za čas výpadku chýbajú,
-  rovnako ako pri skutočnom výpadku. `--reset` začne odznova.
+  rovnako ako pri skutočnom výpadku.
 
 ## Výstup
 
@@ -35,7 +40,7 @@ Priečinky sú podľa skutočného času zápisu. Súbory sa po zapísaní nemen
 
 ```
 batch_id,event_time,ingested_at,moteid,temperature,humidity,light,voltage
-20261207T140000Z,2026-12-31T08:14:22Z,2026-12-07T14:00:00Z,7,19.8400,38.2000,121.6000,2.6800
+20261207T140000Z,2026-12-07T13:59:22Z,2026-12-07T14:00:00Z,7,19.84,38.2,121.6,2.68
 ```
 
 ## Spustenie

@@ -66,8 +66,8 @@ participant-info:
                   vlastný priečinok: Priezvisko Meno
 
     Airflow (Cloud Shell):
-    export AIRFLOW_CONN_RUSTFS='{"conn_type": "aws", "login": "${PARTICIPANT_USER}", "password": "${PARTICIPANT_PASSWORD}", "extra": {"endpoint_url": "http://${host}:9000", "region_name": "us-east-1"}}'
-    airflow variables set sensor_target_bucket u-priezvisko
+    airflow connections add rustfs --conn-type generic --conn-schema http --conn-host ${host} --conn-port 9000 --conn-login ${PARTICIPANT_USER} --conn-password ${PARTICIPANT_PASSWORD}
+    v dags/constants.py nastavte BUCKET_NAME = "u-priezvisko"
     EOF
 
 # Vytvorí alebo aktualizuje účty generator, grafana a ucastnik (dá sa spustiť opakovane)
@@ -152,6 +152,7 @@ verify:
     expect pass "generátor zapísal dávku za posledné 3 minúty" generator_fresh
 
     echo "RustFS – účastník ($PARTICIPANT_USER)"
+    expect pass "otvorí bucket sensors (ako konzola)" as_participant s3 ls "s3://$BUCKET/"
     expect pass "číta sensors/raw/" as_participant s3 ls "s3://$BUCKET/raw/"
     expect fail "nečíta sensors/control/" as_participant s3 cp "s3://$BUCKET/control/control.json" -
     expect fail "nezapíše do sensors/raw/" as_participant s3 cp /etc/hostname "s3://$BUCKET/raw/verify.txt"
@@ -188,7 +189,9 @@ up: dataset
     {{ compose }} up -d --build --wait rustfs postgres adminer grafana
     @just bucket
     @just accounts
-    {{ compose }} up -d --build generator
+    {{ compose }} build generator
+    {{ compose }} run --rm generator python -m sensor_generator.history --if-missing
+    {{ compose }} up -d generator
     @just ps
 
 # Zastaví služby (dáta zostanú)
@@ -317,10 +320,13 @@ schema +renames="temperature=temp":
 delay:
     @just on delay
 
-# Začne prehrávanie odznova s novou časovou osou
+# Zmaže dáta zo senzorov, nahrá nanovo históriu a spustí stream od teraz
 [group('poruchy')]
-[confirm("Prehrávanie začne od začiatku datasetu s novou časovou osou. Pokračovať?")]
-replay-reset:
+[confirm("Zmažú sa všetky dáta v sensors/raw/ a nahrá sa nová história. Účastníkom sa posunú hodiny. Pokračovať?")]
+history:
+    {{ compose }} build generator
     {{ compose }} stop generator
-    {{ compose }} run --rm generator python -m sensor_generator --reset --max-batches 1
-    {{ compose }} start generator
+    {{ aws }} s3 rm "s3://$BUCKET/raw/" --recursive --only-show-errors
+    {{ aws }} s3 rm "s3://$BUCKET/control/" --recursive --only-show-errors
+    {{ compose }} run --rm generator python -m sensor_generator.history
+    {{ compose }} up -d generator

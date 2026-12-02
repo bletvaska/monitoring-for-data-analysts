@@ -48,15 +48,28 @@ def raw_key(ingested_at: pd.Timestamp, batch_id: str, suffix: str = "") -> str:
     )
 
 
-def load_or_create_state(storage: Storage, speed: float, now: pd.Timestamp, reset: bool) -> ReplayState:
+def format_batch(batch: pd.DataFrame, batch_id: str, ingested_at: pd.Timestamp) -> pd.DataFrame:
+    """Add batch_id and ingested_at and put the columns in the output order."""
+    out = batch.copy()
+    out.insert(0, BATCH_ID_COLUMN, batch_id)
+    out[INGESTED_AT_COLUMN] = ingested_at.strftime(TIME_FORMAT)
+    out[EVENT_TIME_COLUMN] = pd.to_datetime(out[EVENT_TIME_COLUMN], utc=True).dt.strftime(TIME_FORMAT)
+    return out[list(OUTPUT_COLUMNS)]
+
+
+def save_state(storage: Storage, state: ReplayState) -> None:
+    storage.put_text(STATE_KEY, state.to_json(), content_type="application/json")
+
+
+def load_or_create_state(storage: Storage, settings: Settings, now: pd.Timestamp, reset: bool) -> ReplayState:
     text = None if reset else storage.get_text(STATE_KEY)
     if text:
         state = ReplayState.from_json(text)
         log.info("Continuing replay started at %s (speed %sx)", state.wall_start, state.speed)
         return state
-    state = ReplayState.fresh(now, speed)
-    storage.put_text(STATE_KEY, state.to_json(), content_type="application/json")
-    log.info("Starting a new replay at %s (speed %sx)", now, speed)
+    state = ReplayState.fresh(now, settings.speed, pd.Timedelta(days=settings.history_days))
+    save_state(storage, state)
+    log.info("Starting a new stream at %s (speed %sx, after %s days of history)", now, settings.speed, settings.history_days)
     return state
 
 
@@ -106,16 +119,12 @@ class Generator:
         speed = control.get("speed")
         if speed and float(speed) != self._state.speed:
             self._state = self._state.reanchored(wall, float(speed))
-            self._storage.put_text(STATE_KEY, self._state.to_json(), content_type="application/json")
+            save_state(self._storage, self._state)
             log.info("Speed changed to %sx", self._state.speed)
 
     def _write(self, batch_id: str, batch: pd.DataFrame, control: dict, suffix: str = "") -> None:
         ingested_at = utc_now()
-        out = batch.copy()
-        out.insert(0, BATCH_ID_COLUMN, batch_id)
-        out[INGESTED_AT_COLUMN] = ingested_at.strftime(TIME_FORMAT)
-        out[EVENT_TIME_COLUMN] = pd.to_datetime(out[EVENT_TIME_COLUMN], utc=True).dt.strftime(TIME_FORMAT)
-        out = apply_schema_faults(out[list(OUTPUT_COLUMNS)], control)
+        out = apply_schema_faults(format_batch(batch, batch_id, ingested_at), control)
 
         key = raw_key(ingested_at, batch_id, suffix)
         self._storage.put_text(key, out.to_csv(index=False), content_type="text/csv")
@@ -136,7 +145,7 @@ class Generator:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Replays the Intel Lab dataset as CSV batches.")
     parser.add_argument("--max-batches", type=int, help="stop after this many batches (for testing)")
-    parser.add_argument("--reset", action="store_true", help="start the replay from the beginning")
+    parser.add_argument("--reset", action="store_true", help="start a new stream now (history is not written, see history.py)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -151,7 +160,7 @@ def main(argv: list[str] | None = None) -> None:
         len(data), replay.span, replay.cycle / settings.speed, rows_per_batch,
     )
 
-    state = load_or_create_state(storage, settings.speed, utc_now(), args.reset)
+    state = load_or_create_state(storage, settings, utc_now().floor(f"{settings.batch_seconds}s"), args.reset)
     Generator(settings, storage, replay, state).run(args.max_batches)
 
 

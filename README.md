@@ -21,6 +21,10 @@ Generátor prehráva **pôvodný Intel Lab dataset aj so špinou** (chýbajúce 
 a vlhkosti, neplatné čísla senzorov), aby ho účastníci čistili v DAG-u. `just dataset` ho stiahne
 do `./data` spolu s polohami senzorov (`mote_locs.txt`); spúšťa sa automaticky pred `just up`.
 
+Prvých 14 dní datasetu sa pri prvom `just up` nahrá do `raw/` ako história, ktorá končí v momente
+spustenia; zvyšok (zhruba 23 dní) sa streamuje v reálnom čase. Časy meraní sú tak vždy v minulosti
+a históriu sa dá spracovať cez catchup v Airflow.
+
 ```bash
 just setup        # vytvorí .env s náhodnými heslami
 just check        # stiahne dataset, ak chýba, a overí konfiguráciu
@@ -80,7 +84,7 @@ Podrobnosti o generátore sú v [generator/README.md](generator/README.md).
 
 ```bash
 just update             # nové verzie obrazov
-just replay-reset       # prehrávanie odznova (pýta potvrdenie)
+just history            # zmaže raw/, nahrá históriu nanovo a spustí stream (pýta potvrdenie)
 just destroy            # zmaže služby AJ dáta (pýta potvrdenie)
 ```
 

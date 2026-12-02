@@ -51,18 +51,17 @@ def generator_policy(bucket: str) -> dict:
 
 
 def participant_policy(bucket: str) -> dict:
-    """Read-only raw/, no access to control/, full access to buckets named u-*."""
+    """Read-only raw/, no access to control/, full access to buckets named u-*.
+
+    Listing the data bucket is allowed without a prefix condition, so the RustFS console
+    can open it. Names in control/ are visible, their content is not (explicit Deny).
+    """
     own = f"arn:aws:s3:::{PARTICIPANT_BUCKET_PREFIX}*"
     return {
         "Version": "2012-10-17",
         "Statement": [
             {"Effect": "Allow", "Action": ["s3:ListAllMyBuckets"], "Resource": ["arn:aws:s3:::*"]},
-            {
-                "Effect": "Allow",
-                "Action": ["s3:ListBucket"],
-                "Resource": [f"arn:aws:s3:::{bucket}"],
-                "Condition": {"StringLike": {"s3:prefix": ["raw/", "raw/*"]}},
-            },
+            {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": [f"arn:aws:s3:::{bucket}"]},
             {"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": [f"arn:aws:s3:::{bucket}/raw/*"]},
             {"Effect": "Deny", "Action": ["s3:*"], "Resource": [f"arn:aws:s3:::{bucket}/control/*"]},
             {"Effect": "Allow", "Action": ["s3:*"], "Resource": [own, f"{own}/*"]},

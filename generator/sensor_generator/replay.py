@@ -25,8 +25,12 @@ class ReplayState:
     speed: float
 
     @classmethod
-    def fresh(cls, now: pd.Timestamp, speed: float) -> "ReplayState":
-        return cls(wall_start=now, sim_start=now, replay_start=pd.Timedelta(0), speed=speed)
+    def fresh(cls, now: pd.Timestamp, speed: float, history: pd.Timedelta = pd.Timedelta(0)) -> "ReplayState":
+        """Stream starts at `now` with the dataset row that lies `history` after its first row.
+
+        The rows before it are the history (see history.py); their event times end at `now`.
+        """
+        return cls(wall_start=now, sim_start=now, replay_start=history, speed=speed)
 
     def replay_offset(self, wall: pd.Timestamp) -> pd.Timedelta:
         return self.replay_start + (wall - self.wall_start) * self.speed

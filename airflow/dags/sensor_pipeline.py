@@ -2,39 +2,33 @@ import logging
 from datetime import timedelta
 from io import BytesIO
 
-import boto3
 import pandas as pd
-from airflow.sdk import Asset, BaseHook, dag, get_current_context, task
+from airflow.sdk import Asset, Param, dag, get_current_context, task
 from airflow.sdk.exceptions import AirflowFailException
-from pendulum import datetime
+from pendulum import datetime, parse
 
-from constants import BUCKET_NAME, RUSTFS_CONN_ID, SENSORS_BUCKET
+from constants import BUCKET_NAME, SENSORS_BUCKET
+from helpers import get_storage
 
 logger = logging.getLogger(__name__)
 
 sensors_clean = Asset("sensors_clean")
 
 
-def get_storage():
-    """
-    Returns connection to S3 (RustFS)
-    """
-    conn = BaseHook.get_connection(RUSTFS_CONN_ID)
-    return boto3.resource(
-        "s3",
-        endpoint_url=f"{conn.schema}://{conn.host}:{conn.port}",
-        aws_access_key_id=conn.login,
-        aws_secret_access_key=conn.password,
-    )
-
-
 def get_hour():
     """
-    Returns the hour to process - the one before the run
-    (the run at 14:00 processes data from 13:00 to 14:00)
+    Returns the hour to process:
+    - the hour from the parameter "hour", if it was set (e.g. 2026-12-02T05)
+    - otherwise the last finished hour before the run
+      (the run at 14:00 processes data from 13:00 to 14:00)
     """
     context = get_current_context()
-    return context["logical_date"] - timedelta(hours=1)
+
+    hour = context["params"]["hour"]
+    if hour is not None:
+        return parse(hour, tz="UTC")
+
+    return context["logical_date"].start_of("hour") - timedelta(hours=1)
 
 
 def read_csv(bucket, key: str) -> pd.DataFrame:
@@ -124,6 +118,15 @@ def publish_data(key: str):
     tags=["sensors", "monitoring"],
     catchup=False,
     max_active_runs=1,
+    params={
+        "hour": Param(
+            type=["string", "null"],
+            title="Hour",
+            description="Hour to process in UTC, e.g. 2026-12-02T05. Empty = the last finished hour.",
+            pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}$",
+            default=None,
+        )
+    },
 )
 def main():
     raw = extract_data()
