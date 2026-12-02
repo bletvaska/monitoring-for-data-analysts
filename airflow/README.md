@@ -29,11 +29,11 @@ Príkaz so správnou adresou a heslom vypíše lektor cez `just participant-info
 
 ```bash
 airflow connections add rustfs --conn-type generic --conn-schema http \
-    --conn-host ADRESA-VM --conn-port 9000 --conn-login ucastnik --conn-password HESLO
+    --conn-host s3.DOMENA-LABU --conn-port 80 --conn-login ucastnik --conn-password HESLO
 ```
 
 V `dags/constants.py` nastavte `BUCKET_NAME` na svoj bucket (`u-` a priezvisko bez diakritiky)
-a bucket si vytvorte v konzole RustFS. Potom skopírujte DAG-y do `$AIRFLOW_HOME/dags/`.
+a bucket si vytvorte v konzole RustFS (odkaz je na rozcestníku `http://DOMENA-LABU`). Potom skopírujte DAG-y do `$AIRFLOW_HOME/dags/`.
 
 Ručné spustenie z príkazového riadku (zadáva sa čas behu, spracuje sa hodina pred ním):
 

@@ -4,3 +4,7 @@ __pycache__/
 generator/output/
 data/*
 !data/.gitkeep
+
+# vygenerované z homepage/services.template.yaml
+homepage/config/services.yaml
+homepage/config/logs/

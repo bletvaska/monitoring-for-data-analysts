@@ -1,0 +1,14 @@
+# Nastavenia rozcestníka Homepage (https://gethomepage.dev/)
+title: Monitoring lab
+language: sk
+theme: dark
+color: slate
+headerStyle: clean
+hideVersion: true
+layout:
+  Kurz:
+    style: row
+    columns: 3
+  Pripojenie z Airflow:
+    style: row
+    columns: 2

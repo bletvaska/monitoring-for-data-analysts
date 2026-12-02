@@ -1,19 +1,88 @@
-# Trvalo bežiace služby labu na VM: RustFS (S3), PostgreSQL, Adminer, Grafana a generátor dát.
+# Trvalo bežiace služby labu na VM: Traefik (reverzné proxy), Homepage (rozcestník),
+# RustFS (S3), PostgreSQL, Adminer, Grafana a generátor dát.
 # Hodnoty sa berú zo súboru .env v tomto priečinku (vytvorí ho `just setup`).
+#
+# Všetko webové ide cez Traefik na portoch 80/443, každá služba má vlastné meno:
+#   LAB_DOMAIN / LAB_HOST    rozcestník Homepage
+#   grafana.LAB_DOMAIN       Grafana
+#   adminer.LAB_DOMAIN       Adminer
+#   console.LAB_DOMAIN       konzola RustFS
+#   s3.LAB_DOMAIN            S3 API (pre Airflow a boto3)
+# Navonok je okrem 80/443 otvorený len PostgreSQL (5432) pre Airflow v Cloud Shell.
+# Každá služba má dva routery: bez TLS na porte 80 a s certifikátom Let's Encrypt na 443.
 
 services:
+  traefik:
+    image: traefik:v3.7
+    restart: unless-stopped
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --certificatesresolvers.le.acme.httpchallenge=true
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:-}
+      - --log.level=INFO
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik-acme:/letsencrypt
+
+  homepage:
+    image: ghcr.io/gethomepage/homepage:latest
+    restart: unless-stopped
+    environment:
+      HOMEPAGE_ALLOWED_HOSTS: ${LAB_DOMAIN:?},${LAB_HOST:?}
+    volumes:
+      - ./homepage/config:/app/config
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.homepage.rule=Host(`${LAB_DOMAIN:?}`) || Host(`${LAB_HOST:?}`)
+      - traefik.http.routers.homepage.entrypoints=web
+      - traefik.http.routers.homepage-tls.rule=Host(`${LAB_DOMAIN:?}`)
+      - traefik.http.routers.homepage-tls.entrypoints=websecure
+      - traefik.http.routers.homepage-tls.tls.certresolver=le
+      - traefik.http.services.homepage.loadbalancer.server.port=3000
+
   rustfs:
     image: rustfs/rustfs:latest
     restart: unless-stopped
     environment:
       RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?}
       RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
       RUSTFS_CONSOLE_ENABLE: "true"
     volumes:
       - rustfs-data:/data
-    ports:
-      - "9000:9000"   # S3 API
-      - "9001:9001"   # webová konzola
+    labels:
+      - traefik.enable=true
+      # S3 API – vlastné meno, nie cesta: podpis požiadavky zahŕňa hostiteľa aj cestu
+      - traefik.http.routers.s3.rule=Host(`s3.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.s3.entrypoints=web
+      - traefik.http.routers.s3.service=s3
+      - traefik.http.routers.s3-tls.rule=Host(`s3.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.s3-tls.entrypoints=websecure
+      - traefik.http.routers.s3-tls.tls.certresolver=le
+      - traefik.http.routers.s3-tls.service=s3
+      - traefik.http.services.s3.loadbalancer.server.port=9000
+      # Konzola – koreň adresy presmeruje na /rustfs/console/
+      - traefik.http.middlewares.console-root.redirectregex.regex=^(https?://[^/]+)/?$$
+      - traefik.http.middlewares.console-root.redirectregex.replacement=$${1}/rustfs/console/
+      - traefik.http.routers.console.rule=Host(`console.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.console.entrypoints=web
+      - traefik.http.routers.console.service=console
+      - traefik.http.routers.console.middlewares=console-root
+      - traefik.http.routers.console-tls.rule=Host(`console.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.console-tls.entrypoints=websecure
+      - traefik.http.routers.console-tls.tls.certresolver=le
+      - traefik.http.routers.console-tls.service=console
+      - traefik.http.routers.console-tls.middlewares=console-root
+      - traefik.http.services.console.loadbalancer.server.port=9001
 
   postgres:
     image: postgres:17
@@ -25,7 +94,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "5432:5432"   # nie je webová služba; pre Airflow v Cloud Shell
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -42,14 +111,22 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_DOMAIN: grafana.${LAB_DOMAIN:?}
+      GF_SERVER_ROOT_URL: ${LAB_SCHEME:-http}://grafana.${LAB_DOMAIN:?}/
       POSTGRES_DB: ${POSTGRES_DB:?}
       GRAFANA_DB_USER: ${GRAFANA_DB_USER:?}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
-    ports:
-      - "3000:3000"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.grafana.rule=Host(`grafana.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.grafana.entrypoints=web
+      - traefik.http.routers.grafana-tls.rule=Host(`grafana.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.grafana-tls.entrypoints=websecure
+      - traefik.http.routers.grafana-tls.tls.certresolver=le
+      - traefik.http.services.grafana.loadbalancer.server.port=3000
 
   adminer:
     image: adminer:latest
@@ -58,8 +135,14 @@ services:
       - postgres
     environment:
       ADMINER_DEFAULT_SERVER: postgres
-    ports:
-      - "8080:8080"   # webový SQL klient, prihlásenie účtom PostgreSQL
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.adminer.rule=Host(`adminer.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.adminer.entrypoints=web
+      - traefik.http.routers.adminer-tls.rule=Host(`adminer.${LAB_DOMAIN:?}`)
+      - traefik.http.routers.adminer-tls.entrypoints=websecure
+      - traefik.http.routers.adminer-tls.tls.certresolver=le
+      - traefik.http.services.adminer.loadbalancer.server.port=8080
 
   generator:
     build: ./generator
@@ -96,6 +179,7 @@ services:
       AWS_ENDPOINT_URL: http://rustfs:9000
 
 volumes:
+  traefik-acme:
   rustfs-data:
   postgres-data:
   grafana-data:

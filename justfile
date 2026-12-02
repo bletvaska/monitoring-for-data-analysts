@@ -36,37 +36,41 @@ setup:
 info:
     #!/usr/bin/env bash
     set -euo pipefail
-    host="${LAB_HOST:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
-    echo "RustFS S3:       http://${host}:9000   ${RUSTFS_ACCESS_KEY} / ${RUSTFS_SECRET_KEY}"
-    echo "RustFS konzola:  http://${host}:9001"
-    echo "PostgreSQL:      ${host}:5432 / ${POSTGRES_DB}   ${POSTGRES_USER} / ${POSTGRES_PASSWORD}"
-    echo "Adminer:         http://${host}:8080   (server postgres, účet PostgreSQL)"
-    echo "Grafana:         http://${host}:3000   ${GRAFANA_ADMIN_USER} / ${GRAFANA_ADMIN_PASSWORD}"
+    url="${LAB_SCHEME:-http}://"
+    echo "Rozcestník:      ${url}${LAB_DOMAIN}/  (aj http://${LAB_HOST}/)"
+    echo "RustFS S3:       ${url}s3.${LAB_DOMAIN}   ${RUSTFS_ACCESS_KEY} / ${RUSTFS_SECRET_KEY}"
+    echo "RustFS konzola:  ${url}console.${LAB_DOMAIN}/rustfs/console/"
+    echo "PostgreSQL:      ${LAB_HOST}:5432 / ${POSTGRES_DB}   ${POSTGRES_USER} / ${POSTGRES_PASSWORD}"
+    echo "Adminer:         ${url}adminer.${LAB_DOMAIN}   (server postgres, účet PostgreSQL)"
+    echo "Grafana:         ${url}grafana.${LAB_DOMAIN}   ${GRAFANA_ADMIN_USER} / ${GRAFANA_ADMIN_PASSWORD}"
 
 # Text s prístupmi pre účastníkov (na vloženie do chatu kurzu)
 [group('príprava')]
 participant-info:
     #!/usr/bin/env bash
     set -euo pipefail
-    host="${LAB_HOST:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
+    url="${LAB_SCHEME:-http}://"
     cat <<EOF
     Prístupy do labu (spoločný účet pre všetkých)
 
-    Meno: ${PARTICIPANT_USER}
+    Rozcestník:   ${url}${LAB_DOMAIN}/  – odkazy na všetky služby
+    Meno:  ${PARTICIPANT_USER}
     Heslo: ${PARTICIPANT_PASSWORD}
 
-    S3 (RustFS)   endpoint http://${host}:9000, access key = meno, secret key = heslo
-                  dáta zo senzorov: s3://${BUCKET}/raw/ (iba na čítanie)
+    RustFS        ${url}console.${LAB_DOMAIN}/rustfs/console/
+                  dáta zo senzorov: bucket ${BUCKET}, priečinok raw/ (iba na čítanie)
                   vlastný bucket: u-priezvisko (malé písmená bez diakritiky, napr. u-novak)
-    PostgreSQL    ${host}:5432, databáza ${POSTGRES_DB}
-                  vlastná schéma: u_priezvisko (napr. u_novak)
-    Adminer       http://${host}:8080 (SQL v prehliadači)
+    Adminer       ${url}adminer.${LAB_DOMAIN}
                   systém PostgreSQL, server postgres, databáza ${POSTGRES_DB}
-    Grafana       http://${host}:3000
+                  vlastná schéma: u_priezvisko (napr. u_novak)
+    Grafana       ${url}grafana.${LAB_DOMAIN}
                   vlastný priečinok: Priezvisko Meno
 
-    Airflow (Cloud Shell):
-    airflow connections add rustfs --conn-type generic --conn-schema http --conn-host ${host} --conn-port 9000 --conn-login ${PARTICIPANT_USER} --conn-password ${PARTICIPANT_PASSWORD}
+    Z Cloud Shell:
+    S3 endpoint   http://s3.${LAB_DOMAIN}  (access key = meno, secret key = heslo)
+    PostgreSQL    ${LAB_HOST}:5432, databáza ${POSTGRES_DB}
+
+    airflow connections add rustfs --conn-type generic --conn-schema http --conn-host s3.${LAB_DOMAIN} --conn-port 80 --conn-login ${PARTICIPANT_USER} --conn-password ${PARTICIPANT_PASSWORD}
     v dags/constants.py nastavte BUCKET_NAME = "u-priezvisko"
     EOF
 
@@ -109,6 +113,25 @@ dataset:
     fi
     [ -s "$locs" ] || download "${MOTE_LOCS_URL:-https://db.csail.mit.edu/labdata/mote_locs.txt}" "$locs"
 
+# Vytvorí odkazy rozcestníka (homepage/config/services.yaml) z hodnôt v .env
+[group('príprava')]
+homepage:
+    #!/usr/bin/env python3
+    import os
+    from string import Template
+    for name in ("LAB_DOMAIN", "LAB_HOST"):
+        if not os.environ.get(name):
+            raise SystemExit(f"V .env chýba {name}")
+    text = Template(open("homepage/services.template.yaml", encoding="utf-8").read()).substitute(
+        scheme=os.environ.get("LAB_SCHEME") or "http",
+        domain=os.environ["LAB_DOMAIN"],
+        host=os.environ["LAB_HOST"],
+        db=os.environ["POSTGRES_DB"],
+        participant=os.environ["PARTICIPANT_USER"],
+    )
+    open("homepage/config/services.yaml", "w", encoding="utf-8").write(text)
+    print("Rozcestník: homepage/config/services.yaml")
+
 # Overí, či je compose.yaml, .env a dataset v poriadku
 [group('príprava')]
 check: dataset
@@ -136,7 +159,12 @@ verify:
     psql_as() {  # psql_as POUŽÍVATEĽ HESLO SQL – prihlásenie heslom, ako z Cloud Shell
         {{ compose }} exec -T -e PGPASSWORD="$2" postgres psql -h localhost -X -q -v ON_ERROR_STOP=1 -U "$1" -d "$POSTGRES_DB" -c "$3"
     }
-    grafana_login() { curl -fsS -u "$1:$2" http://localhost:3000/api/user; }
+    web() {  # web MENO [CESTA] [curl voľby…] – požiadavka cez Traefik, ako z prehliadača
+        local host=$1 path=${2:-/}; shift; [ $# -gt 0 ] && shift
+        curl -fsS -o /dev/null -H "Host: $host" "$@" "http://localhost$path"
+    }
+    grafana_login() { curl -fsS -o /dev/null -u "$1:$2" -H "Host: grafana.$LAB_DOMAIN" http://localhost/api/user; }
+    s3_through_proxy() { curl -s -H "Host: s3.$LAB_DOMAIN" http://localhost/ | grep -q "<Error>"; }
     generator_fresh() {  # posledná dávka nie je staršia ako 3 minúty
         local key stamp
         key="$({{ aws }} s3 ls "s3://$BUCKET/raw/ingest_date=$(date -u +%F)/" --recursive | sort | tail -n 1 | awk '{print $4}')"
@@ -146,7 +174,7 @@ verify:
     test_bucket="u-verify-$$"
 
     echo "Služby"
-    for service in rustfs postgres adminer grafana generator; do
+    for service in traefik homepage rustfs postgres adminer grafana generator; do
         expect pass "$service beží" bash -c "{{ compose }} ps --status running --services | grep -qx $service"
     done
     expect pass "generátor zapísal dávku za posledné 3 minúty" generator_fresh
@@ -171,8 +199,15 @@ verify:
     expect fail "grafana nič nevytvorí" psql_as "$GRAFANA_DB_USER" "$GRAFANA_DB_PASSWORD" \
         "CREATE SCHEMA verify_grafana; DROP SCHEMA verify_grafana;"
 
-    echo "Adminer"
-    expect pass "webové rozhranie odpovedá" curl -fsS -o /dev/null http://localhost:8080
+    echo "Webové rozhrania cez Traefik (port 80)"
+    expect pass "rozcestník na $LAB_DOMAIN" web "$LAB_DOMAIN"
+    expect pass "rozcestník na IP $LAB_HOST" web "$LAB_HOST"
+    expect pass "Adminer na adminer.$LAB_DOMAIN" web "adminer.$LAB_DOMAIN"
+    expect pass "konzola RustFS na console.$LAB_DOMAIN" web "console.$LAB_DOMAIN" /rustfs/console/
+    expect pass "S3 API na s3.$LAB_DOMAIN" s3_through_proxy
+    if [ "${LAB_SCHEME:-http}" = https ]; then
+        expect pass "platný certifikát pre https://$LAB_DOMAIN" curl -fsS -o /dev/null "https://$LAB_DOMAIN/"
+    fi
 
     echo "Grafana"
     expect pass "$GRAFANA_ADMIN_USER sa prihlási" grafana_login "$GRAFANA_ADMIN_USER" "$GRAFANA_ADMIN_PASSWORD"
@@ -185,8 +220,8 @@ verify:
 
 # Spustí všetky služby (úložiská → bucket → účty → generátor)
 [group('služby')]
-up: dataset
-    {{ compose }} up -d --build --wait rustfs postgres adminer grafana
+up: dataset homepage
+    {{ compose }} up -d --build --wait traefik homepage rustfs postgres adminer grafana
     @just bucket
     @just accounts
     {{ compose }} build generator
@@ -217,7 +252,7 @@ restart service:
 # Stiahne nové verzie obrazov a znova zostaví generátor
 [group('služby')]
 update:
-    {{ compose }} pull rustfs postgres adminer grafana
+    {{ compose }} pull traefik homepage rustfs postgres adminer grafana
     {{ compose }} build --pull generator
     @just up
 

@@ -6,7 +6,8 @@ do `raw/` v RustFS. Počas behu sa dajú zapínať poruchy, ktoré má monitorin
 ## Ako funguje
 
 - **História a stream:** prvých `HISTORY_DAYS` dní datasetu (predvolene 14) sa nahrá dopredu do `raw/`
-  ako história, po hodinových dávkach. Časy sú posunuté tak, že história končí v momente spustenia.
+  ako história, v rovnakých minútových dávkach ako stream (zhruba 20 000 súborov, nahrávanie trvá
+  pár minút). Časy sú posunuté tak, že história končí v momente spustenia.
   Zvyšok datasetu (zhruba 23 dní) generátor streamuje v reálnom čase, každú minútu jednu dávku.
   Históriu nahrá `python -m sensor_generator.history` (z koreňa labu `just history` alebo pri prvom `just up`).
 - **Rýchlosť:** predvolene `SPEED=1`, reálny čas. Dá sa zmeniť aj za behu príkazom `speed`
@@ -16,8 +17,7 @@ do `raw/` v RustFS. Počas behu sa dajú zapínať poruchy, ktoré má monitorin
 - **Dva časy v každom riadku:**
   - `event_time` – čas merania (vždy v minulosti), používa sa na analýzu, grafy a baseline,
   - `ingested_at` – čas, keď dávka prišla do úložiska; podľa neho sú priečinky `ingest_date` a `ingest_hour`
-    a používa sa na kontrolu, či a kedy dáta prišli. V streame je o 0 až 60 sekúnd neskôr ako `event_time`,
-    v histórii najviac o hodinu.
+    a používa sa na kontrolu, či a kedy dáta prišli. Je o 0 až 60 sekúnd neskôr ako `event_time`.
 - **Pokračovanie po reštarte:** stav prehrávania je v `control/generator_state.json`.
   Po reštarte generátor pokračuje v rovnakej časovej osi; dáta za čas výpadku chýbajú,
   rovnako ako pri skutočnom výpadku.

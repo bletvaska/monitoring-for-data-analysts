@@ -1,0 +1,25 @@
+# Šablóna rozcestníka. `just homepage` z nej vytvorí config/services.yaml s hodnotami z .env.
+- Kurz:
+    - Grafana:
+        href: ${scheme}://grafana.${domain}/
+        description: Dashboardy a alerty
+        icon: grafana.png
+        siteMonitor: http://grafana:3000/api/health
+    - Adminer:
+        href: ${scheme}://adminer.${domain}/?pgsql=postgres&db=${db}&username=${participant}
+        description: SQL v prehliadači – databáza ${db}
+        icon: adminer.png
+        siteMonitor: http://adminer:8080/
+    - RustFS:
+        href: ${scheme}://console.${domain}/rustfs/console/
+        description: Úložisko – dáta zo senzorov a váš bucket
+        icon: mdi-database
+        siteMonitor: http://rustfs:9000/health/ready
+- Pripojenie z Airflow:
+    - S3 API:
+        description: "Host s3.${domain}, port 80 (http) – spojenie rustfs v Airflow"
+        icon: mdi-api
+        siteMonitor: http://rustfs:9000/health/ready
+    - PostgreSQL:
+        description: "Host ${host}, port 5432, databáza ${db}"
+        icon: postgres.png
