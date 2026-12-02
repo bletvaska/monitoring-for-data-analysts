@@ -1,7 +1,8 @@
 """Uploads the history and prepares the stream that follows it.
 
 The first HISTORY_DAYS of the dataset become history: they are shifted in time so that they end
-right now and are written to raw/ as hourly batches, as if they had arrived one hour after another.
+right now and are written to raw/ as one-minute batches, exactly as the stream writes them,
+as if the generator had been running for the past days.
 The rest of the dataset is then streamed by the generator in real time, starting now.
 So event_time is always in the past and the history can be processed with Airflow catchup.
 
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
@@ -23,7 +25,7 @@ from .storage import Storage, create_storage
 
 log = logging.getLogger("sensor_generator.history")
 
-HISTORY_BATCH = pd.Timedelta(hours=1)
+UPLOAD_WORKERS = 16
 
 
 def history_rows(data: pd.DataFrame, history: pd.Timedelta, now: pd.Timestamp) -> pd.DataFrame:
@@ -34,18 +36,29 @@ def history_rows(data: pd.DataFrame, history: pd.Timedelta, now: pd.Timestamp) -
     return rows.drop(columns=[ORIGINAL_TIME_COLUMN])
 
 
-def write_history(storage: Storage, rows: pd.DataFrame, now: pd.Timestamp) -> int:
-    """Write one batch per hour of event time; a batch arrives at the end of its hour."""
-    batches = 0
-    for hour, batch in rows.groupby(rows[EVENT_TIME_COLUMN].dt.floor(HISTORY_BATCH)):
-        ingested_at = min(hour + HISTORY_BATCH, now)
+def write_history(storage: Storage, rows: pd.DataFrame, now: pd.Timestamp, batch: pd.Timedelta) -> int:
+    """Write one batch per batch interval of event time; a batch arrives at the end of its interval."""
+
+    def write(item: tuple[pd.Timestamp, pd.DataFrame]) -> None:
+        start, frame = item
+        ingested_at = min(start + batch, now)
         batch_id = ingested_at.strftime(BATCH_ID_FORMAT)
-        out = format_batch(batch, batch_id, ingested_at)
+        out = format_batch(frame, batch_id, ingested_at)
         storage.put_text(raw_key(ingested_at, batch_id), out.to_csv(index=False), content_type="text/csv")
-        batches += 1
-        if batches % 48 == 0:
-            log.info("  %d hourly batches written (up to %s)", batches, ingested_at)
-    return batches
+
+    # Like the stream: one file for every interval, empty when the sensors sent nothing
+    groups = dict(tuple(rows.groupby(rows[EVENT_TIME_COLUMN].dt.floor(batch))))
+    empty = rows.iloc[0:0]
+    starts = pd.date_range(rows[EVENT_TIME_COLUMN].min().floor(batch), now - batch, freq=batch)
+    items = ((start, groups.get(start, empty)) for start in starts)
+
+    written = 0
+    with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as pool:
+        for _ in pool.map(write, items):
+            written += 1
+            if written % 1440 == 0:
+                log.info("  %d batches written (%d days)", written, written // 1440)
+    return written
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -69,11 +82,11 @@ def main(argv: list[str] | None = None) -> None:
     log.info(
         "History: %d rows, event time %s .. %s", len(rows), rows[EVENT_TIME_COLUMN].min(), rows[EVENT_TIME_COLUMN].max()
     )
-    batches = write_history(storage, rows, now)
+    batches = write_history(storage, rows, now, pd.Timedelta(seconds=settings.batch_seconds))
 
     # The stream continues exactly where the history ends
     save_state(storage, ReplayState.fresh(now, settings.speed, history))
-    log.info("Wrote %d hourly batches; real-time stream starts at %s", batches, now)
+    log.info("Wrote %d batches; real-time stream starts at %s", batches, now)
 
 
 if __name__ == "__main__":
