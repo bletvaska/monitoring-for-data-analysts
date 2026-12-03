@@ -3,11 +3,11 @@ from datetime import timedelta
 from io import BytesIO
 
 import pandas as pd
-from airflow.sdk import Asset, Param, dag, get_current_context, task
+from airflow.sdk import Asset, dag, get_current_context, task
 from airflow.sdk.exceptions import AirflowFailException
-from pendulum import datetime, parse
+from pendulum import datetime
 
-from constants import BUCKET_NAME, SENSORS_BUCKET
+from constants import MY_BUCKET, SENSORS_BUCKET
 from helpers import get_storage
 
 logger = logging.getLogger(__name__)
@@ -17,28 +17,27 @@ sensors_clean = Asset("sensors_clean")
 
 def get_hour():
     """
-    Returns the hour to process:
-    - the hour from the parameter "hour", if it was set (e.g. 2026-12-02T05)
-    - otherwise the last finished hour before the run
-      (the run at 14:00 processes data from 13:00 to 14:00)
+    Returns the hour to process - the last finished hour before the logical date
+    (the run at 14:00 processes data from 13:00 to 14:00)
     """
     context = get_current_context()
-
-    hour = context["params"]["hour"]
-    if hour is not None:
-        return parse(hour, tz="UTC")
-
     return context["logical_date"].start_of("hour") - timedelta(hours=1)
 
 
 def read_csv(bucket, key: str) -> pd.DataFrame:
+    """Reads one raw batch (CSV) from the bucket"""
     body = bucket.Object(key).get()["Body"].read()
-    return pd.read_csv(BytesIO(body), compression="gzip" if key.endswith(".gz") else None)
+    return pd.read_csv(BytesIO(body))
 
 
-def write_csv(bucket, key: str, df: pd.DataFrame):
+def read_parquet(bucket, key: str) -> pd.DataFrame:
+    body = bucket.Object(key).get()["Body"].read()
+    return pd.read_parquet(BytesIO(body))
+
+
+def write_parquet(bucket, key: str, df: pd.DataFrame):
     buffer = BytesIO()
-    df.to_csv(buffer, index=False, compression="gzip", date_format="%Y-%m-%dT%H:%M:%SZ")
+    df.to_parquet(buffer, index=False)
     bucket.put_object(Key=key, Body=buffer.getvalue())
 
 
@@ -58,10 +57,10 @@ def extract_data() -> str:
         raise AirflowFailException(f"No data in {SENSORS_BUCKET}/{prefix}")
 
     df = pd.concat(batches)
-    key = f"staging/{hour:%Y-%m-%d}/{hour:%H}/raw.csv.gz"
-    write_csv(storage.Bucket(BUCKET_NAME), key, df)
+    key = f"staging/{hour:%Y-%m-%d}/{hour:%H}/raw.parquet"
+    write_parquet(storage.Bucket(MY_BUCKET), key, df)
 
-    logger.info(f">> {len(batches)} batches, {len(df)} rows -> {BUCKET_NAME}/{key}")
+    logger.info(f">> {len(batches)} batches, {len(df)} rows -> {MY_BUCKET}/{key}")
     return key
 
 
@@ -70,8 +69,8 @@ def clean_data(key: str) -> str:
     """
     Cleans the data the same way as in the notebook sensor.data.ipynb
     """
-    bucket = get_storage().Bucket(BUCKET_NAME)
-    df = read_csv(bucket, key)
+    bucket = get_storage().Bucket(MY_BUCKET)
+    df = read_parquet(bucket, key)
     rows = len(df)
 
     # time
@@ -88,8 +87,8 @@ def clean_data(key: str) -> str:
 
     df["moteid"] = df["moteid"].astype("int")
 
-    key = key.replace("raw.csv.gz", "clean.csv.gz")
-    write_csv(bucket, key, df)
+    key = key.replace("raw.parquet", "clean.parquet")
+    write_parquet(bucket, key, df)
 
     logger.info(f">> {rows} rows -> {len(df)} rows, removed {rows - len(df)}")
     return key
@@ -101,12 +100,12 @@ def publish_data(key: str):
     Publishes the clean data as the final dataset for the hour
     """
     hour = get_hour()
-    target = f"clean/{hour:%Y-%m-%d}/{hour:%H}.csv.gz"
+    target = f"clean/{hour:%Y-%m-%d}/{hour:%H}.parquet"
 
     storage = get_storage()
-    storage.Object(BUCKET_NAME, target).copy_from(CopySource=f"{BUCKET_NAME}/{key}")
+    storage.Object(MY_BUCKET, target).copy_from(CopySource=f"{MY_BUCKET}/{key}")
 
-    logger.info(f">> Published {BUCKET_NAME}/{target}")
+    logger.info(f">> Published {MY_BUCKET}/{target}")
 
 
 @dag(
@@ -118,15 +117,6 @@ def publish_data(key: str):
     tags=["sensors", "monitoring"],
     catchup=False,
     max_active_runs=1,
-    params={
-        "hour": Param(
-            type=["string", "null"],
-            title="Hour",
-            description="Hour to process in UTC, e.g. 2026-12-02T05. Empty = the last finished hour.",
-            pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}$",
-            default=None,
-        )
-    },
 )
 def main():
     raw = extract_data()
